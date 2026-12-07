@@ -143,6 +143,7 @@ extension DatabaseManager {
             
             switch ErrorHandler.shared.resultType(with: error) {
             case .success:
+                SyncEngine.eventReporter?(.pushSucceeded)
                 DispatchQueue.main.async {
                     completion?(nil)
                 }
