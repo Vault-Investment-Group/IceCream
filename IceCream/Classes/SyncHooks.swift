@@ -6,8 +6,8 @@
 import CloudKit
 import Foundation
 
-/// Something the engine could not do and does not retry, a retry it scheduled, or the result of a pull no caller is
-/// waiting for.
+/// Something the engine could not do and does not retry, a retry it scheduled, a push that succeeded, or the result of a
+/// pull no caller is waiting for.
 public enum SyncEvent {
     /// A push to CloudKit failed.
     case pushFailed(Error)
@@ -27,6 +27,9 @@ public enum SyncEvent {
     /// TV Club fork (tvclub.11): a pulled batch couldn't be written to Realm. Nothing of it was written, its zone's token
     /// didn't move, and the pull called back with `error`.
     case batchApplyFailed(Error)
+    /// TV Club fork (tvclub.12): a push to CloudKit succeeded: one modify operation (or one chunk of a push CloudKit
+    /// asked to split) saved its records and deletions. Retries are not reported; the push that finally succeeds is.
+    case pushSucceeded
 }
 
 extension SyncEngine {
