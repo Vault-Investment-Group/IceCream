@@ -12,6 +12,19 @@ public protocol CKRecordRecoverable {
     
 }
 
+/// TV Club fork (tvclub.13): one pulled batch's records without a usable primary-key field
+/// (`CKRecordRecoverable.withValidPrimaryKey`), reported once by the batch (`SyncEvent.pulledRecordKeyInvalid`).
+final class PulledKeyTally {
+    var repaired = 0
+    var dropped = 0
+
+    /// Reports the batch's counts once, when either isn't zero.
+    func report(recordType: String) {
+        guard repaired > 0 || dropped > 0 else { return }
+        SyncEngine.eventReporter?(.pulledRecordKeyInvalid(recordType: recordType, repaired: repaired, dropped: dropped))
+    }
+}
+
 extension CKRecordRecoverable where Self: Object {
     static func parseFromRecord<U: Object, V: Object, W: Object>(
         record: CKRecord,
@@ -19,7 +32,8 @@ extension CKRecordRecoverable where Self: Object {
         notificationToken: NotificationToken?,
         pendingUTypeRelationshipsWorker: PendingRelationshipsWorker<U>,
         pendingVTypeRelationshipsWorker: PendingRelationshipsWorker<V>,
-        pendingWTypeRelationshipsWorker: PendingRelationshipsWorker<W>
+        pendingWTypeRelationshipsWorker: PendingRelationshipsWorker<W>,
+        keyTally: PulledKeyTally? = nil
     ) -> Self? {
         let o = Self()
         for prop in o.objectSchema.properties {
@@ -153,6 +167,35 @@ extension CKRecordRecoverable where Self: Object {
                 o.setValue(recordValue, forKey: prop.name)
             }
         }
+        return withValidPrimaryKey(o, record: record, tally: keyTally)
+    }
+
+    /// TV Club fork (tvclub.13): the primary key comes from the record's field of that name, not its record name. A field
+    /// that's missing, not of the key's type, or empty would write a row whose key can't name a record, and the push or
+    /// the observer would build a `CKRecord.ID` from it. So such a row takes its record name when that's a valid key, and
+    /// otherwise isn't written (nil). Each is counted in `tally`, which its batch reports once
+    /// (`SyncEvent.pulledRecordKeyInvalid`).
+    static func withValidPrimaryKey(_ o: Self, record: CKRecord, tally: PulledKeyTally?) -> Self? {
+        guard let primaryKeyProperty = o.objectSchema.primaryKeyProperty else { return o }
+        let name = primaryKeyProperty.name
+        switch primaryKeyProperty.type {
+        case .string:
+            if let value = record.value(forKey: name) as? String, IceCreamRecordName.isValid(value) { return o }
+        case .int:
+            if record.value(forKey: name) is Int { return o }
+        default:
+            return o
+        }
+        let fallback = primaryKeyForRecordID(recordID: record.recordID, schema: o.objectSchema)
+        let repaired: Bool
+        switch fallback {
+        case let key as String: repaired = IceCreamRecordName.isValid(key)
+        case is Int: repaired = true
+        default: repaired = false
+        }
+        if repaired { tally?.repaired += 1 } else { tally?.dropped += 1 }
+        guard repaired, let key = fallback else { return nil }
+        o.setValue(key, forKey: name)
         return o
     }
     

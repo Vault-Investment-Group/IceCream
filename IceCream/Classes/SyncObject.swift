@@ -83,13 +83,17 @@ extension SyncObject: Syncable {
     public func add(record: CKRecord) {
         BackgroundWorker.shared.start {
             let realm = try! Realm(configuration: self.realmConfiguration)
+            // TV Club fork (tvclub.13): one record is one batch: a record without a usable key is reported once.
+            let keyTally = PulledKeyTally()
+            defer { keyTally.report(recordType: T.recordType) }
             guard let object = T.parseFromRecord(
                 record: record,
                 realm: realm,
                 notificationToken: self.notificationToken,
                 pendingUTypeRelationshipsWorker: self.pendingUTypeRelationshipsWorker,
                 pendingVTypeRelationshipsWorker: self.pendingVTypeRelationshipsWorker,
-                pendingWTypeRelationshipsWorker: self.pendingWTypeRelationshipsWorker
+                pendingWTypeRelationshipsWorker: self.pendingWTypeRelationshipsWorker,
+                keyTally: keyTally
             ) else {
                 print("There is something wrong with the converson from cloud record to local object")
                 return
@@ -155,6 +159,8 @@ extension SyncObject: Syncable {
             let pendingV = self.pendingVTypeRelationshipsWorker.pendingListElementPrimaryKeyValue
             let pendingW = self.pendingWTypeRelationshipsWorker.pendingListElementPrimaryKeyValue
             var deletedRecordNames: [String] = []
+            // TV Club fork (tvclub.13): the batch's records without a usable key, reported once after its write commits.
+            let keyTally = PulledKeyTally()
             WriteHoldWindow.write("IceCream batch") {
                 realm.beginWrite()
                 for change in changes {
@@ -166,7 +172,8 @@ extension SyncObject: Syncable {
                             notificationToken: self.notificationToken,
                             pendingUTypeRelationshipsWorker: self.pendingUTypeRelationshipsWorker,
                             pendingVTypeRelationshipsWorker: self.pendingVTypeRelationshipsWorker,
-                            pendingWTypeRelationshipsWorker: self.pendingWTypeRelationshipsWorker
+                            pendingWTypeRelationshipsWorker: self.pendingWTypeRelationshipsWorker,
+                            keyTally: keyTally
                         ) else {
                             print("There is something wrong with the converson from cloud record to local object")
                             continue
@@ -196,6 +203,7 @@ extension SyncObject: Syncable {
                 }
             }
             deletedRecordNames.forEach { CreamAsset.deleteCreamAssetFile(with: $0) }
+            if failure == nil { keyTally.report(recordType: T.recordType) }
         }
         if let failure = failure { throw failure }
     }
@@ -211,9 +219,16 @@ extension SyncObject: Syncable {
                 case .initial(_):
                     break
                 case .update(let collection, _, let insertions, let modifications):
-                    let recordsToStore = (insertions + modifications).filter { $0 < collection.count }.map { collection[$0] }.filter{ !$0.isDeleted }.map { $0.record }
-                    let recordIDsToDelete = modifications.filter { $0 < collection.count }.map { collection[$0] }.filter { $0.isDeleted }.map { $0.recordID }
-                    
+                    // TV Club fork (tvclub.13): an object whose primary key can't name a record is skipped, and counted,
+                    // before a `CKRecord.ID` is built for it.
+                    let changed = (insertions + modifications).filter { $0 < collection.count }.map { collection[$0] }
+                    let valid = changed.filter { $0.hasValidRecordName }
+                    if valid.count < changed.count {
+                        SyncEngine.eventReporter?(.invalidRecordNamesSkipped(recordType: T.recordType, count: changed.count - valid.count, path: .observer))
+                    }
+                    let recordsToStore = valid.filter { !$0.isDeleted }.map { $0.record }
+                    let recordIDsToDelete = modifications.filter { $0 < collection.count }.map { collection[$0] }.filter { $0.isDeleted && $0.hasValidRecordName }.map { $0.recordID }
+
                     guard recordsToStore.count > 0 || recordIDsToDelete.count > 0 else { return }
                     self.pipeToEngine?(recordsToStore, recordIDsToDelete)
                 case .error(_):
@@ -251,7 +266,14 @@ extension SyncObject: Syncable {
     
     public func pushLocalObjectsToCloudKit() {
         let realm = try! Realm(configuration: self.realmConfiguration)
-        let recordsToStore: [CKRecord] = realm.objects(T.self).filter { !$0.isDeleted }.map { $0.record }
+        // TV Club fork (tvclub.13): a live object whose primary key can't name a record is skipped, and counted, before a
+        // `CKRecord.ID` is built for it.
+        let live = realm.objects(T.self).filter { !$0.isDeleted }
+        let valid = live.filter { $0.hasValidRecordName }
+        if valid.count < live.count {
+            SyncEngine.eventReporter?(.invalidRecordNamesSkipped(recordType: T.recordType, count: live.count - valid.count, path: .push))
+        }
+        let recordsToStore: [CKRecord] = valid.map { $0.record }
         pipeToEngine?(recordsToStore, [])
     }
     

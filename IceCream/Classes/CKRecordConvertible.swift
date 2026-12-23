@@ -21,8 +21,34 @@ public protocol CKRecordConvertible {
     var isDeleted: Bool { get }
 }
 
+/// TV Club fork (tvclub.13): what can name a CloudKit record. `CKRecord.ID(recordName:)` raises on an empty name, which
+/// no `assert` caught (and Release compiles those out), and CloudKit refuses a name over 255 bytes. The app's
+/// `CloudKitRecordName.isValid` is the same rule.
+public enum IceCreamRecordName {
+    public static func isValid(_ name: String) -> Bool {
+        !name.isEmpty && name.utf8.count <= 255
+    }
+}
+
 extension CKRecordConvertible where Self: Object {
-    
+
+    /// TV Club fork (tvclub.13): whether this object's primary key can name its CloudKit record
+    /// (`IceCreamRecordName.isValid`), checked without building a `CKRecord.ID`. The push and the observer skip an object
+    /// without one, so `recordID` and `record` are never asked for it. Only a `String` key can be empty or too long: any
+    /// other key (and an object with no schema or key, where `recordID` stops as before) answers true, so it pushes
+    /// exactly as before.
+    public var hasValidRecordName: Bool {
+        guard let primaryKeyProperty = Self.sharedSchema()?.primaryKeyProperty else { return true }
+        switch primaryKeyProperty.type {
+        case .string:
+            return (self[primaryKeyProperty.name] as? String).map(IceCreamRecordName.isValid) ?? false
+        case .int:
+            return self[primaryKeyProperty.name] is Int
+        default:
+            return true
+        }
+    }
+
     public static var databaseScope: CKDatabase.Scope {
         return .private
     }
