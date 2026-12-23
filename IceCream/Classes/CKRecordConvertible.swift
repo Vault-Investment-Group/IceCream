@@ -34,16 +34,18 @@ extension CKRecordConvertible where Self: Object {
 
     /// TV Club fork (tvclub.13): whether this object's primary key can name its CloudKit record
     /// (`IceCreamRecordName.isValid`), checked without building a `CKRecord.ID`. The push and the observer skip an object
-    /// without one, so `recordID` and `record` are never asked for it.
+    /// without one, so `recordID` and `record` are never asked for it. Only a `String` key can be empty or too long: any
+    /// other key (and an object with no schema or key, where `recordID` stops as before) answers true, so it pushes
+    /// exactly as before.
     public var hasValidRecordName: Bool {
-        guard let primaryKeyProperty = Self.sharedSchema()?.primaryKeyProperty else { return false }
+        guard let primaryKeyProperty = Self.sharedSchema()?.primaryKeyProperty else { return true }
         switch primaryKeyProperty.type {
         case .string:
             return (self[primaryKeyProperty.name] as? String).map(IceCreamRecordName.isValid) ?? false
         case .int:
             return self[primaryKeyProperty.name] is Int
         default:
-            return false
+            return true
         }
     }
 

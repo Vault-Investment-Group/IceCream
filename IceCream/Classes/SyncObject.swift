@@ -83,13 +83,17 @@ extension SyncObject: Syncable {
     public func add(record: CKRecord) {
         BackgroundWorker.shared.start {
             let realm = try! Realm(configuration: self.realmConfiguration)
+            // TV Club fork (tvclub.13): one record is one batch: a record without a usable key is reported once.
+            let keyTally = PulledKeyTally()
+            defer { keyTally.report(recordType: T.recordType) }
             guard let object = T.parseFromRecord(
                 record: record,
                 realm: realm,
                 notificationToken: self.notificationToken,
                 pendingUTypeRelationshipsWorker: self.pendingUTypeRelationshipsWorker,
                 pendingVTypeRelationshipsWorker: self.pendingVTypeRelationshipsWorker,
-                pendingWTypeRelationshipsWorker: self.pendingWTypeRelationshipsWorker
+                pendingWTypeRelationshipsWorker: self.pendingWTypeRelationshipsWorker,
+                keyTally: keyTally
             ) else {
                 print("There is something wrong with the converson from cloud record to local object")
                 return
@@ -155,6 +159,8 @@ extension SyncObject: Syncable {
             let pendingV = self.pendingVTypeRelationshipsWorker.pendingListElementPrimaryKeyValue
             let pendingW = self.pendingWTypeRelationshipsWorker.pendingListElementPrimaryKeyValue
             var deletedRecordNames: [String] = []
+            // TV Club fork (tvclub.13): the batch's records without a usable key, reported once after its write commits.
+            let keyTally = PulledKeyTally()
             WriteHoldWindow.write("IceCream batch") {
                 realm.beginWrite()
                 for change in changes {
@@ -166,7 +172,8 @@ extension SyncObject: Syncable {
                             notificationToken: self.notificationToken,
                             pendingUTypeRelationshipsWorker: self.pendingUTypeRelationshipsWorker,
                             pendingVTypeRelationshipsWorker: self.pendingVTypeRelationshipsWorker,
-                            pendingWTypeRelationshipsWorker: self.pendingWTypeRelationshipsWorker
+                            pendingWTypeRelationshipsWorker: self.pendingWTypeRelationshipsWorker,
+                            keyTally: keyTally
                         ) else {
                             print("There is something wrong with the converson from cloud record to local object")
                             continue
@@ -196,6 +203,7 @@ extension SyncObject: Syncable {
                 }
             }
             deletedRecordNames.forEach { CreamAsset.deleteCreamAssetFile(with: $0) }
+            if failure == nil { keyTally.report(recordType: T.recordType) }
         }
         if let failure = failure { throw failure }
     }
