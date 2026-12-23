@@ -211,9 +211,16 @@ extension SyncObject: Syncable {
                 case .initial(_):
                     break
                 case .update(let collection, _, let insertions, let modifications):
-                    let recordsToStore = (insertions + modifications).filter { $0 < collection.count }.map { collection[$0] }.filter{ !$0.isDeleted }.map { $0.record }
-                    let recordIDsToDelete = modifications.filter { $0 < collection.count }.map { collection[$0] }.filter { $0.isDeleted }.map { $0.recordID }
-                    
+                    // TV Club fork (tvclub.13): an object whose primary key can't name a record is skipped, and counted,
+                    // before a `CKRecord.ID` is built for it.
+                    let changed = (insertions + modifications).filter { $0 < collection.count }.map { collection[$0] }
+                    let valid = changed.filter { $0.hasValidRecordName }
+                    if valid.count < changed.count {
+                        SyncEngine.eventReporter?(.invalidRecordNamesSkipped(recordType: T.recordType, count: changed.count - valid.count, path: .observer))
+                    }
+                    let recordsToStore = valid.filter { !$0.isDeleted }.map { $0.record }
+                    let recordIDsToDelete = modifications.filter { $0 < collection.count }.map { collection[$0] }.filter { $0.isDeleted && $0.hasValidRecordName }.map { $0.recordID }
+
                     guard recordsToStore.count > 0 || recordIDsToDelete.count > 0 else { return }
                     self.pipeToEngine?(recordsToStore, recordIDsToDelete)
                 case .error(_):
@@ -251,7 +258,14 @@ extension SyncObject: Syncable {
     
     public func pushLocalObjectsToCloudKit() {
         let realm = try! Realm(configuration: self.realmConfiguration)
-        let recordsToStore: [CKRecord] = realm.objects(T.self).filter { !$0.isDeleted }.map { $0.record }
+        // TV Club fork (tvclub.13): a live object whose primary key can't name a record is skipped, and counted, before a
+        // `CKRecord.ID` is built for it.
+        let live = realm.objects(T.self).filter { !$0.isDeleted }
+        let valid = live.filter { $0.hasValidRecordName }
+        if valid.count < live.count {
+            SyncEngine.eventReporter?(.invalidRecordNamesSkipped(recordType: T.recordType, count: live.count - valid.count, path: .push))
+        }
+        let recordsToStore: [CKRecord] = valid.map { $0.record }
         pipeToEngine?(recordsToStore, [])
     }
     

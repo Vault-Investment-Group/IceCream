@@ -30,6 +30,22 @@ public enum SyncEvent {
     /// TV Club fork (tvclub.12): a push to CloudKit succeeded: one modify operation (or one chunk of a push CloudKit
     /// asked to split) saved its records and deletions. Retries are not reported; the push that finally succeeds is.
     case pushSucceeded
+    /// TV Club fork (tvclub.13): `count` objects of `recordType` whose primary key can't name a CloudKit record
+    /// (`IceCreamRecordName.isValid`) were left out of a push, before a `CKRecord.ID` was built for them. They stay in
+    /// Realm, unsent.
+    case invalidRecordNamesSkipped(recordType: String, count: Int, path: SkippedRecordPath)
+    /// TV Club fork (tvclub.13): a pulled record of `recordType` whose primary-key field was missing, not of the key's
+    /// type, or empty. `repaired` true: its record name was a valid key, and the row was written with it. False: it
+    /// wasn't, and no row was written.
+    case pulledRecordKeyInvalid(recordType: String, repaired: Bool)
+}
+
+/// TV Club fork (tvclub.13): where `SyncEvent.invalidRecordNamesSkipped` skipped its objects.
+public enum SkippedRecordPath: String {
+    /// `pushLocalObjectsToCloudKit`: Force Data Sync's re-upload, and the resubscribe fallback.
+    case push
+    /// The local-database observer: an object inserted or modified while sync runs.
+    case observer
 }
 
 extension SyncEngine {
